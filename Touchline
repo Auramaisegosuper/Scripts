@@ -157,13 +157,21 @@ local settings = {
     menuKey = "RightShift", keyReach = "None", keyAuto = "None", keyAir = "None", keyBurst = "None",
     flags = {},
     wallpaper = "", -- Texture ID do wallpaper do hub; "" = sem wallpaper
+    cardAlpha = 0,  -- transparência dos painéis em % (0 = opaco, máximo 90)
 }
-local DEFAULT_SETTINGS = {accent = {0, 215, 100}, menuKey = "RightShift", keyReach = "None", keyAuto = "None", keyAir = "None", keyBurst = "None", wallpaper = ""}
+local DEFAULT_SETTINGS = {accent = {0, 215, 100}, menuKey = "RightShift", keyReach = "None", keyAuto = "None", keyAir = "None", keyBurst = "None", wallpaper = "", cardAlpha = 0}
 
 -- wallpapers prontos; key = Texture ID ("" = padrão, sem wallpaper)
 local WALLPAPERS = {
     {key = "", name = "Padrão (sem wallpaper)"},
     {key = "83684308727341", name = "Wallpaper 1"},
+    {key = "112456188293441", name = "Wallpaper 2"},
+    {key = "98716854902119", name = "Wallpaper 3"},
+    {key = "104447097615315", name = "Wallpaper 4"},
+    {key = "111259742993560", name = "Wallpaper 5"},
+    {key = "117708850349092", name = "Wallpaper 6"},
+    {key = "122265883853381", name = "Wallpaper 7"},
+    {key = "74288062548808", name = "Wallpaper 8"},
 }
 
 -- aceita "83684308727341", "rbxassetid://83684308727341" ou um link com o número; devolve só os dígitos
@@ -174,6 +182,11 @@ local function parseTextureId(s)
     return id
 end
 local function validWallpaper(v) return v == "" or (type(v) == "string" and parseTextureId(v) == v) end
+local function parseCardAlpha(v)
+    v = tonumber(v)
+    if not v or v ~= v then return nil end
+    return math.clamp(math.floor(v + 0.5), 0, 90)
+end
 
 local MOUSE_BINDS = {MouseButton1 = true, MouseButton2 = true, MouseButton3 = true}
 local function validKey(n)
@@ -214,6 +227,7 @@ local function loadSettings()
         if validKey(data[k]) then settings[k] = data[k] end
     end
     if validWallpaper(data.wallpaper) then settings.wallpaper = data.wallpaper end
+    if parseCardAlpha(data.cardAlpha) then settings.cardAlpha = parseCardAlpha(data.cardAlpha) end
     if type(data.flags) == "table" then
         local target = tonumber(data.flags.DFIntTaskSchedulerTargetFps)
         if target and target >= 30 and target <= 360 then
@@ -255,10 +269,12 @@ local function nearest()
 end
 
 ------------------------------------------------------------------ Ball Reach
-local bRef, bClone, qPart, sBox, hbPart, orig, rConn, vConn
 local burstActive, burstToken = false, 0
 local function reachEnabled() return cfg.reachOn or burstActive end
 local function curSize() return burstActive and cfg.burstSize or cfg.reach end
+local startReach, stopReach
+do
+local bRef, bClone, qPart, sBox, hbPart, orig, rConn, vConn
 local function sz3() local v = curSize() return Vector3.new(v, v, v) end
 
 local function cleanBall()
@@ -314,7 +330,7 @@ local function setupBall(b)
     b.Transparency = bClone and 1 or orig.Transparency
 end
 
-local function startReach()
+startReach = function()
     if rConn then return end
     rConn = RS.Stepped:Connect(function()
         if not reachEnabled() then cleanBall() return end
@@ -340,7 +356,7 @@ local function startReach()
     end)
 end
 
-local function stopReach()
+stopReach = function()
     if rConn then rConn:Disconnect() rConn = nil end
     if vConn then vConn:Disconnect() vConn = nil end
     cleanBall()
@@ -350,8 +366,11 @@ onAccent(function()
     if hbPart then hbPart.Color = ACCENT end
     if sBox then sBox.Color3 = ACCENT sBox.SurfaceColor3 = ACCENT end
 end)
+end
 
 ------------------------------------------------------------------ Auto-Click
+local startAuto, stopAuto
+do
 local aConn, lastC, mouseHeld, heldPos = nil, 0, false, Vector2.new()
 
 local function simClick()
@@ -366,7 +385,7 @@ local function simClick()
     end
 end
 
-local function startAuto()
+startAuto = function()
     if aConn then return end
     aConn = RS.Stepped:Connect(function()
         if not cfg.autoOn then return end
@@ -381,18 +400,21 @@ local function startAuto()
     end)
 end
 
-local function stopAuto()
+stopAuto = function()
     if aConn then aConn:Disconnect() aConn = nil end
     if mouseHeld then
         pcall(function() VIM:SendMouseButtonEvent(heldPos.X, heldPos.Y, 0, false, game, 0) end)
         mouseHeld = false
     end
 end
+end
 
 ------------------------------------------------------------------ Air Helper
+local startAir, stopAir
+do
 local airP, airConn, airSConn = {}, nil, nil
 
-local function stopAir()
+stopAir = function()
     if airConn then airConn:Disconnect() airConn = nil end
     if airSConn then airSConn:Disconnect() airSConn = nil end
     for _, platform in pairs(airP) do
@@ -401,7 +423,7 @@ local function stopAir()
     table.clear(airP)
 end
 
-local function startAir()
+startAir = function()
     stopAir()
     local folder = workspace:FindFirstChild("Footballs")
     if not folder then return end
@@ -447,6 +469,7 @@ local function startAir()
             end
         end
     end)
+end
 end
 
 local function setReach(v)
@@ -514,6 +537,8 @@ local function restoreFPS(forget)
 end
 
 ------------------------------------------------------------------ Sky
+local SKIES, restoreSky, selectSky
+do
 local SKY_PROPS = {
     "SkyboxBk", "SkyboxDn", "SkyboxFt", "SkyboxLf", "SkyboxRt", "SkyboxUp",
     "SkyboxBackContent", "SkyboxDownContent", "SkyboxFrontContent",
@@ -527,7 +552,7 @@ local FACES = {
     {"Rt", "SkyboxRt", "SkyboxRightContent"}, {"Up", "SkyboxUp", "SkyboxUpContent"},
 }
 -- IDs transcritos de prints do Roblox Studio (Sky em Lighting); não medidos em runtime
-local SKIES = {
+SKIES = {
     {key = "sunset", name = "Simple Sunset Sky", stars = 3000, moon = 0, sun = 0,
         faces = {Bk = "116125630991600", Dn = "129095827049856", Ft = "102861865671030",
                  Lf = "101856865035667", Rt = "91813273790778", Up = "72828282060364"}},
@@ -590,7 +615,7 @@ local function applySky(entry)
     return true, string.format("%s aplicada (faces: %d/6 via ContentId, %d/6 via Content)", entry.name, legacyOk, contentOk)
 end
 
-local function restoreSky()
+restoreSky = function()
     if skyCreated then
         pcall(function() skyObj:Destroy() end)
         skyObj = nil skyCreated = false
@@ -601,7 +626,7 @@ local function restoreSky()
     end
 end
 
-local function selectSky(key)
+selectSky = function(key)
     if key == "orig" then
         restoreSky()
         return true, "Sky original restaurada"
@@ -611,9 +636,12 @@ local function selectSky(key)
     end
     return false, "sky desconhecida"
 end
+end
 
 ------------------------------------------------------------------ Jogo mais limpo
 local cleanBags = {shadows = {}, fx = {}, parts = {}, terrain = {}, quality = {}}
+local bagRestore, setShadows, setFx, setParticles, setTerrain, setQuality
+do
 
 local function bagSet(bag, inst, prop, val)
     local ok, old = pcall(function() return inst[prop] end)
@@ -622,7 +650,7 @@ local function bagSet(bag, inst, prop, val)
     return (pcall(function() inst[prop] = val end))
 end
 
-local function bagRestore(bag)
+bagRestore = function(bag)
     for k = #bag, 1, -1 do
         local e = bag[k]
         pcall(function() e[1][e[2]] = e[3] end)
@@ -630,12 +658,12 @@ local function bagRestore(bag)
     table.clear(bag)
 end
 
-local function setShadows(v)
+setShadows = function(v)
     if v then return bagSet(cleanBags.shadows, Lighting, "GlobalShadows", false) end
     bagRestore(cleanBags.shadows) return true
 end
 
-local function setFx(v)
+setFx = function(v)
     if not v then bagRestore(cleanBags.fx) return true end
     local anyOk = false
     local containers = {Lighting, workspace.CurrentCamera}
@@ -664,7 +692,7 @@ local function isFx(d)
 end
 
 local particlesActive, partsConn = false, nil
-local function setParticles(v)
+setParticles = function(v)
     particlesActive = v
     if v then
         if partsConn then partsConn:Disconnect() end
@@ -687,18 +715,19 @@ local function setParticles(v)
     return true
 end
 
-local function setTerrain(v)
+setTerrain = function(v)
     if not v then bagRestore(cleanBags.terrain) return true end
     local t = workspace:FindFirstChildOfClass("Terrain")
     if not t then return false end
     return bagSet(cleanBags.terrain, t, "Decoration", false)
 end
 
-local function setQuality(v)
+setQuality = function(v)
     if not v then bagRestore(cleanBags.quality) return true end
     local ok, r = pcall(function() return RobloxSettings().Rendering end)
     if not ok or not r then return false end
     return bagSet(cleanBags.quality, r, "QualityLevel", Enum.QualityLevel.Level01)
+end
 end
 
 -- desliga todas as funções e restaura tudo o que foi alterado no jogo
@@ -928,7 +957,7 @@ local function snapshotConfig()
     local binds = {}
     for _, k in ipairs(BIND_FIELDS) do binds[k] = settings[k] end
     return {cfg = c, accent = {settings.accent[1], settings.accent[2], settings.accent[3]}, binds = binds,
-            fps = settings.flags[FPS_FLAG], wallpaper = settings.wallpaper, savedAt = now()}
+            fps = settings.flags[FPS_FLAG], wallpaper = settings.wallpaper, cardAlpha = settings.cardAlpha, savedAt = now()}
 end
 
 local function saveConfig(name)
@@ -981,6 +1010,7 @@ local function applyConfigData(d)
     if fps and fps >= 30 and fps <= 360 then settings.flags = {[FPS_FLAG] = tostring(math.floor(fps))}
     else settings.flags = {} end
     if validWallpaper(d.wallpaper) then settings.wallpaper = d.wallpaper end
+    if parseCardAlpha(d.cardAlpha) then settings.cardAlpha = parseCardAlpha(d.cardAlpha) end
     saveSettings()
     return want
 end
@@ -991,6 +1021,7 @@ local function resetToDefaults()
     for _, k in ipairs(BIND_FIELDS) do settings[k] = DEFAULT_SETTINGS[k] end
     settings.flags = {}
     settings.wallpaper = DEFAULT_SETTINGS.wallpaper
+    settings.cardAlpha = DEFAULT_SETTINGS.cardAlpha
     saveSettings()
 end
 
@@ -1102,6 +1133,13 @@ end
 local listening = nil -- captura de tecla em andamento
 local bindCbs = {}
 local function refreshBinds() for _, fn in ipairs(bindCbs) do pcall(fn) end end
+-- painéis que seguem o slider de transparência (cards, perfil, indicador do topo)
+local glassList = {}
+local function applyGlass()
+    local a = settings.cardAlpha / 100
+    for _, o in ipairs(glassList) do pcall(function() o.BackgroundTransparency = a end) end
+end
+local function glass(o) glassList[#glassList + 1] = o o.BackgroundTransparency = settings.cardAlpha / 100 return o end
 
 local function section(parent, t)
     local f = Instance.new("Frame") f.Size = UDim2.new(1, 0, 0, 22) f.BackgroundTransparency = 1 f.Parent = parent
@@ -1113,6 +1151,7 @@ end
 local function card(parent, h)
     local c = Instance.new("Frame") c.Size = UDim2.new(1, 0, 0, h) c.BackgroundColor3 = PN c.Parent = parent
     corner(c, 10) local s = stroke(c, BR)
+    glass(c)
     return c, s
 end
 
@@ -1290,6 +1329,7 @@ local function teardownMain()
     disconnectAll(mainConns)
     for k = #accentCbs, accentBase + 1, -1 do accentCbs[k] = nil end
     table.clear(bindCbs)
+    table.clear(glassList)
     if mainUI then
         pcall(function() mainUI.win:Destroy() end)
         mainUI = nil
@@ -1334,7 +1374,7 @@ local function buildMain(account)
         wall.Image = on and ("rbxassetid://" .. id) or ""
         -- com wallpaper, fundo e barra lateral ficam translúcidos para a imagem aparecer
         win.BackgroundTransparency = on and 1 or 0
-        side.BackgroundTransparency = on and 0.2 or 0
+        side.BackgroundTransparency = math.max(on and 0.2 or 0, on and settings.cardAlpha / 100 or 0)
         sideFill.Visible = not on
     end
     paintWallpaper()
@@ -1348,7 +1388,7 @@ local function buildMain(account)
 
     -- perfil + sair no rodapé da barra lateral
     local prof = Instance.new("Frame") prof.Size = UDim2.new(1, -16, 0, 104) prof.Position = UDim2.new(0, 8, 1, -112)
-    prof.BackgroundColor3 = PN prof.Parent = side corner(prof, 10)
+    prof.BackgroundColor3 = PN prof.Parent = side corner(prof, 10) glass(prof)
     avatarImage(prof, UDim2.new(0, 30, 0, 30), UDim2.new(0, 10, 0, 10))
     local pn = txt(prof, lp.DisplayName, 12, WH, Enum.Font.GothamBold) pn.Size = UDim2.new(1, -54, 0, 14)
     pn.Position = UDim2.new(0, 48, 0, 10) pn.TextTruncate = Enum.TextTruncate.AtEnd
@@ -1388,7 +1428,7 @@ local function buildMain(account)
 
     local pillF = Instance.new("Frame") pillF.AnchorPoint = Vector2.new(1, 0) pillF.Size = UDim2.new(0, 0, 0, 28)
     pillF.AutomaticSize = Enum.AutomaticSize.X pillF.Position = UDim2.new(1, -52, 0, 16) pillF.BackgroundColor3 = PN
-    pillF.Parent = header corner(pillF, 14)
+    pillF.Parent = header corner(pillF, 14) glass(pillF)
     do
         local pp = Instance.new("UIPadding") pp.PaddingLeft = UDim.new(0, 10) pp.PaddingRight = UDim.new(0, 12) pp.Parent = pillF
         local pl = Instance.new("UIListLayout") pl.FillDirection = Enum.FillDirection.Horizontal pl.Padding = UDim.new(0, 7)
@@ -1728,6 +1768,14 @@ local function buildMain(account)
             hexBox.Text = string.format("#%02X%02X%02X", settings.accent[1], settings.accent[2], settings.accent[3])
         end
     end))
+
+    slider(pgSet, "Transparência dos painéis (%)", 0, 90, settings.cardAlpha, 0, function(v)
+        settings.cardAlpha = v
+        applyGlass()
+        paintWallpaper()
+        saveSettings()
+    end)
+    noteCard(pgSet, "Deixa os cards (Air Helper, Reach, etc.) mais transparentes para ver o wallpaper. 0 = opaco.")
 
     section(pgSet, "Wallpaper")
     do
