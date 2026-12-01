@@ -17,7 +17,7 @@ local lp = Players.LocalPlayer
 
 local HUB_NAME = "Goti Hub"
 local HUB_CREDITS = "made by: ZezéBrito, Lelowetl"
-local HUB_ICON = "rbxassetid://121241102468955"
+local HUB_ICON = "rbxassetid://83684308727341" -- Texture ID (imagem); o 121241102468955 era o ID do decal
 
 ------------------------------------------------------------------ LOGIN (edite aqui)
 -- Contas fixas (não expiram). Gere com: python tools/gen_login.py <usuario> <senha> [userId ...]
@@ -156,8 +156,24 @@ local settings = {
     accent = {0, 215, 100},
     menuKey = "RightShift", keyReach = "None", keyAuto = "None", keyAir = "None", keyBurst = "None",
     flags = {},
+    wallpaper = "", -- Texture ID do wallpaper do hub; "" = sem wallpaper
 }
-local DEFAULT_SETTINGS = {accent = {0, 215, 100}, menuKey = "RightShift", keyReach = "None", keyAuto = "None", keyAir = "None", keyBurst = "None"}
+local DEFAULT_SETTINGS = {accent = {0, 215, 100}, menuKey = "RightShift", keyReach = "None", keyAuto = "None", keyAir = "None", keyBurst = "None", wallpaper = ""}
+
+-- wallpapers prontos; key = Texture ID ("" = padrão, sem wallpaper)
+local WALLPAPERS = {
+    {key = "", name = "Padrão (sem wallpaper)"},
+    {key = "83684308727341", name = "Wallpaper 1"},
+}
+
+-- aceita "83684308727341", "rbxassetid://83684308727341" ou um link com o número; devolve só os dígitos
+local function parseTextureId(s)
+    if type(s) ~= "string" then return nil end
+    local id = s:match("(%d+)")
+    if not id or #id < 5 or #id > 20 then return nil end
+    return id
+end
+local function validWallpaper(v) return v == "" or (type(v) == "string" and parseTextureId(v) == v) end
 
 local MOUSE_BINDS = {MouseButton1 = true, MouseButton2 = true, MouseButton3 = true}
 local function validKey(n)
@@ -197,6 +213,7 @@ local function loadSettings()
     for _, k in ipairs({"menuKey", "keyReach", "keyAuto", "keyAir", "keyBurst"}) do
         if validKey(data[k]) then settings[k] = data[k] end
     end
+    if validWallpaper(data.wallpaper) then settings.wallpaper = data.wallpaper end
     if type(data.flags) == "table" then
         local target = tonumber(data.flags.DFIntTaskSchedulerTargetFps)
         if target and target >= 30 and target <= 360 then
@@ -911,7 +928,7 @@ local function snapshotConfig()
     local binds = {}
     for _, k in ipairs(BIND_FIELDS) do binds[k] = settings[k] end
     return {cfg = c, accent = {settings.accent[1], settings.accent[2], settings.accent[3]}, binds = binds,
-            fps = settings.flags[FPS_FLAG], savedAt = now()}
+            fps = settings.flags[FPS_FLAG], wallpaper = settings.wallpaper, savedAt = now()}
 end
 
 local function saveConfig(name)
@@ -963,6 +980,7 @@ local function applyConfigData(d)
     local fps = tonumber(d.fps)
     if fps and fps >= 30 and fps <= 360 then settings.flags = {[FPS_FLAG] = tostring(math.floor(fps))}
     else settings.flags = {} end
+    if validWallpaper(d.wallpaper) then settings.wallpaper = d.wallpaper end
     saveSettings()
     return want
 end
@@ -972,6 +990,7 @@ local function resetToDefaults()
     settings.accent = {DEFAULT_SETTINGS.accent[1], DEFAULT_SETTINGS.accent[2], DEFAULT_SETTINGS.accent[3]}
     for _, k in ipairs(BIND_FIELDS) do settings[k] = DEFAULT_SETTINGS[k] end
     settings.flags = {}
+    settings.wallpaper = DEFAULT_SETTINGS.wallpaper
     saveSettings()
 end
 
@@ -1295,6 +1314,11 @@ local function buildMain(account)
     corner(win, 14) stroke(win, BR, 1.1)
     local scale = Instance.new("UIScale") scale.Parent = win
 
+    -- wallpaper: atrás de tudo (ZIndex 0), escurecido para o texto continuar legível
+    local wall = Instance.new("ImageLabel") wall.Name = "Wallpaper" wall.Size = UDim2.new(1, 0, 1, 0) wall.ZIndex = 0
+    wall.BackgroundTransparency = 1 wall.ScaleType = Enum.ScaleType.Crop wall.ImageColor3 = Color3.fromRGB(150, 150, 160)
+    wall.ImageTransparency = 0.15 wall.Parent = win corner(wall, 14)
+
     -- barra lateral
     local side = Instance.new("Frame") side.Size = UDim2.new(0, SIDE, 1, 0) side.BackgroundColor3 = SB
     side.BorderSizePixel = 0 side.Parent = win corner(side, 14)
@@ -1302,6 +1326,18 @@ local function buildMain(account)
     sideFill.BackgroundColor3 = SB sideFill.BorderSizePixel = 0 sideFill.Parent = side
     local sideLine = Instance.new("Frame") sideLine.Size = UDim2.new(0, 1, 1, 0) sideLine.Position = UDim2.new(1, 0, 0, 0)
     sideLine.BackgroundColor3 = BR sideLine.BorderSizePixel = 0 sideLine.Parent = side
+
+    local function paintWallpaper()
+        local id = settings.wallpaper
+        local on = id ~= ""
+        wall.Visible = on
+        wall.Image = on and ("rbxassetid://" .. id) or ""
+        -- com wallpaper, fundo e barra lateral ficam translúcidos para a imagem aparecer
+        win.BackgroundTransparency = on and 1 or 0
+        side.BackgroundTransparency = on and 0.2 or 0
+        sideFill.Visible = not on
+    end
+    paintWallpaper()
 
     local brand = Instance.new("Frame") brand.Size = UDim2.new(1, 0, 0, 60) brand.BackgroundTransparency = 1 brand.Parent = side
     local logo = Instance.new("ImageLabel") logo.Size = UDim2.new(0, 34, 0, 34) logo.Position = UDim2.new(0, 12, 0, 13)
