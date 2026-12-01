@@ -1729,6 +1729,70 @@ local function buildMain(account)
         end
     end))
 
+    section(pgSet, "Wallpaper")
+    do
+        local wpGrid = Instance.new("Frame") wpGrid.Size = UDim2.new(1, 0, 0, 0) wpGrid.AutomaticSize = Enum.AutomaticSize.Y
+        wpGrid.BackgroundTransparency = 1 wpGrid.Parent = pgSet
+        local wg = Instance.new("UIGridLayout") wg.CellSize = UDim2.new(0.5, -4, 0, 34) wg.CellPadding = UDim2.new(0, 8, 0, 8)
+        wg.SortOrder = Enum.SortOrder.LayoutOrder wg.Parent = wpGrid
+        local wpBtns = {}
+        local customBtn
+        local wpBox, wpStatus
+        local function isPreset(id)
+            for _, w in ipairs(WALLPAPERS) do if w.key == id then return true end end
+            return false
+        end
+        local function paintWpButtons()
+            local cur = settings.wallpaper
+            for _, e in ipairs(wpBtns) do
+                local active = e.key == cur
+                e.btn.BackgroundColor3 = active and ACCENT or PN
+                e.btn.TextColor3 = active and BG or TX
+            end
+            local custom = not isPreset(cur)
+            customBtn.BackgroundColor3 = custom and ACCENT or PN
+            customBtn.TextColor3 = custom and BG or SU
+            customBtn.Text = custom and ("Personalizado: " .. cur) or "Personalizado (cole abaixo)"
+        end
+        local function setWallpaper(id, label)
+            settings.wallpaper = id
+            saveSettings()
+            paintWallpaper()
+            paintWpButtons()
+            wpStatus.Text = id == "" and "Sem wallpaper." or ((label or "Wallpaper") .. " aplicado (Texture ID " .. id .. ").")
+            wpStatus.TextColor3 = ACCENT
+        end
+        for i, w in ipairs(WALLPAPERS) do
+            local b = Instance.new("TextButton") b.Text = w.name b.TextSize = 11 b.LayoutOrder = i b.Font = Enum.Font.GothamBold
+            b.AutoButtonColor = false b.TextTruncate = Enum.TextTruncate.AtEnd b.Parent = wpGrid corner(b, 9)
+            wpBtns[#wpBtns + 1] = {key = w.key, btn = b}
+            track(b.MouseButton1Click:Connect(function() setWallpaper(w.key, w.name) end))
+        end
+        customBtn = Instance.new("TextButton") customBtn.LayoutOrder = #WALLPAPERS + 1 customBtn.TextSize = 11
+        customBtn.Font = Enum.Font.GothamBold customBtn.AutoButtonColor = false customBtn.TextTruncate = Enum.TextTruncate.AtEnd
+        customBtn.Parent = wpGrid corner(customBtn, 9)
+        track(customBtn.MouseButton1Click:Connect(function() wpBox:CaptureFocus() end))
+
+        wpBox = input(pgSet, "Cole um Texture ID e aperte Enter (ex.: 83684308727341)", "")
+        track(wpBox.FocusLost:Connect(function(enterPressed)
+            local raw = trim(wpBox.Text)
+            if raw == "" then return end
+            local id = parseTextureId(raw)
+            if not id then
+                wpStatus.Text = "Texture ID inválido: use só o número (5 a 20 dígitos)."
+                wpStatus.TextColor3 = WARN
+                toast("Texture ID inválido", "warn")
+                return
+            end
+            wpBox.Text = ""
+            setWallpaper(id, "Wallpaper personalizado")
+            toast("Wallpaper trocado: " .. id)
+        end))
+        wpStatus = noteCard(pgSet, settings.wallpaper == "" and "Sem wallpaper." or ("Wallpaper atual: Texture ID " .. settings.wallpaper .. "."))
+        onAccent(paintWpButtons)
+        noteCard(pgSet, "Use o Texture ID (da imagem), não o ID do decal. Se ficar em branco, o ID é de decal ou a imagem ainda está em moderação.")
+    end
+
     section(pgSet, "Atalhos (Backspace limpa, Esc cancela)")
     noteCard(pgSet, "Aceita teclado e cliques esquerdo, direito e central. Para Mouse 4/5, configure o botão lateral do mouse para enviar uma tecla (ex.: F13) e vincule essa tecla aqui.")
     keybind(pgSet, "Mostrar / esconder menu", "menuKey")
