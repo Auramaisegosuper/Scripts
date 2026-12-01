@@ -782,13 +782,17 @@ local function hmac(key, msg)
     return sha256(table.concat(opad) .. hexToBin(sha256(table.concat(ipad) .. msg)))
 end
 
+-- autoteste do HMAC (vetor conhecido) e impressão do segredo: aparecem no rodapé do login para diagnóstico
+local HMAC_OK = hmac("key", "The quick brown fox jumps over the lazy dog") == "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8"
+local SECRET_FP = sha256("fp:" .. KEYS.secret):sub(1, 8) -- igual ao que o gen_keys.py mostra
+
 -- key: GOTI-<id 8 hex>-<duração em segundos, 8 hex>-<assinatura 16 hex>; devolve id e duração
 local function parseKey(raw)
     local k = trim(raw):upper():gsub("%s", "")
     local kid, dur, s1, s2 = k:match("^GOTI%-(%x%x%x%x%x%x%x%x)%-(%x%x%x%x%x%x%x%x)%-(%x%x%x%x%x%x%x%x)%-(%x%x%x%x%x%x%x%x)$")
     if not kid then return nil, "Formato de key inválido." end
     local expect = hmac(KEYS.secret, "GOTI:" .. kid .. dur):upper():sub(1, 16)
-    if expect ~= s1 .. s2 then return nil, "Key inválida." end
+    if expect ~= s1 .. s2 then return nil, "Key inválida (segredo do hub: " .. SECRET_FP .. ")." end
     return kid, tonumber(dur, 16)
 end
 
@@ -799,16 +803,39 @@ end
 
 local function loadKeyAccounts()
     local data = readJSON(ACC_SAVE)
-    local out = {}
-    if not (data and type(data.accounts) == "table") then return out end
+    local out, ignored = {}, 0
+    if not (data and type(data.accounts) == "table") then return out, 0 end
     for _, a in ipairs(data.accounts) do
+        local ok = false
         if type(a) == "table" and type(a.user) == "string" and type(a.salt) == "string" and type(a.hash) == "string"
             and type(a.kid) == "string" and tonumber(a.exp) and type(a.sig) == "string" then
             a.exp = math.floor(tonumber(a.exp))
-            if accountSig(a) == a.sig then out[#out + 1] = a end
+            ok = accountSig(a) == a.sig
+        end
+        if ok then out[#out + 1] = a else ignored = ignored + 1 end
+    end
+    return out, ignored -- ignored = registros adulterados ou de outro segredo
+end
+
+-- edita ou exclui uma conta criada com key (só registros com assinatura válida); fn(a) altera a ou devolve "delete"
+local function updateKeyAccount(kid, user, fn)
+    if not hasFS then return false, "Executor sem writefile." end
+    local data = readJSON(ACC_SAVE)
+    if not (data and type(data.accounts) == "table") then return false, "Arquivo de contas não encontrado." end
+    for i, a in ipairs(data.accounts) do
+        if type(a) == "table" and a.kid == kid and type(a.user) == "string" and a.user:lower() == user:lower() then
+            a.exp = math.floor(tonumber(a.exp) or -1)
+            if type(a.salt) ~= "string" or type(a.hash) ~= "string" or accountSig(a) ~= a.sig then
+                return false, "Registro adulterado: não foi alterado."
+            end
+            local r, msg = fn(a)
+            if r == false then return false, msg end
+            if r == "delete" then table.remove(data.accounts, i) else a.sig = accountSig(a) end
+            if not writeJSON(ACC_SAVE, data) then return false, "Falha ao salvar (writefile)." end
+            return true
         end
     end
-    return out
+    return false, "Conta não encontrada."
 end
 
 local function loadUsedKeys()
@@ -867,6 +894,7 @@ end
 
 local function createAccount(user, pass, pass2, rawKey)
     if not KEYS.enabled then return nil, "Criação de conta desativada." end
+    if not HMAC_OK then return nil, "Autoteste de HMAC falhou neste executor: me avise." end
     if not hasFS then return nil, "Executor sem writefile: não dá para salvar contas." end
     user = trim(user)
     if not user:match("^[%w_]+$") or #user < 3 or #user > 20 then
@@ -1504,6 +1532,8 @@ local function buildMain(account)
     local pgVisual = makePage("Visual", "Visual", "FPS, sky e limpeza gráfica")
     local pgCfg = makePage("Configs", "Configs", "Salvar, carregar e restaurar")
     local pgSet = makePage("Ajustes", "Ajustes", "Aparência, atalhos e script")
+    local isAdmin = account ~= nil and account.kid == nil
+    local pgAcc = isAdmin and makePage("Contas", "Contas", "Contas criadas com key neste dispositivo") or nil
 
     -- status no cabeçalho + validade da conta
     local lastUp, lastExp = 0, 0
@@ -1722,6 +1752,149 @@ local function buildMain(account)
             rebuildMain(function() resetToDefaults() return {} end, "Hub restaurado para o padrão")
         end)
         noteCard(pgCfg, "Restaurar desliga todas as funções, desfaz sky e gráficos e volta sliders, cor, atalhos e FPS ao padrão. As configs salvas não são apagadas.")
+    end
+
+    ------------------------------------------------ Contas (só administrador)
+    if pgAcc then
+        local summary = noteCard(pgAcc, "")
+        local refreshBtn = button(pgAcc, "Atualizar lista", nil, function() end)
+        local render -- definida abaixo
+
+        -- editor de tempo (aparece ao clicar em "Tempo" numa conta)
+        local editing = nil
+        local ed = card(pgAcc, 128) ed.Visible = false
+        local edTitle = txt(ed, "", 12, WH, Enum.Font.GothamBold) edTitle.Size = UDim2.new(1, -28, 0, 16) edTitle.Position = UDim2.new(0, 14, 0, 10)
+        edTitle.TextTruncate = Enum.TextTruncate.AtEnd
+        local function smallBox(x, ph)
+            local f = Instance.new("Frame") f.Size = UDim2.new(0.5, -20, 0, 32) f.Position = UDim2.new(x, x == 0 and 14 or 6, 0, 34)
+            f.BackgroundColor3 = BG f.Parent = ed corner(f, 8) stroke(f, BR)
+            local tb = Instance.new("TextBox") tb.Size = UDim2.new(1, -16, 1, 0) tb.Position = UDim2.new(0, 8, 0, 0)
+            tb.BackgroundTransparency = 1 tb.Text = "" tb.PlaceholderText = ph tb.PlaceholderColor3 = SU tb.TextColor3 = WH
+            tb.TextSize = 12 tb.Font = Enum.Font.GothamMedium tb.TextXAlignment = Enum.TextXAlignment.Left tb.ClearTextOnFocus = false
+            tb.Parent = f
+            return tb
+        end
+        local daysBox = smallBox(0, "Dias (ex.: 30)")
+        local hoursBox = smallBox(0.5, "Horas (ex.: 12)")
+        local edRow = Instance.new("Frame") edRow.Size = UDim2.new(1, -28, 0, 32) edRow.Position = UDim2.new(0, 14, 0, 80)
+        edRow.BackgroundTransparency = 1 edRow.Parent = ed
+        local erl = Instance.new("UIListLayout") erl.FillDirection = Enum.FillDirection.Horizontal erl.Padding = UDim.new(0, 6)
+        erl.SortOrder = Enum.SortOrder.LayoutOrder erl.Parent = edRow
+        local function edButton(text, color, order, cb)
+            local b = Instance.new("TextButton") b.Size = UDim2.new(0.25, -5, 1, 0) b.LayoutOrder = order b.Text = text
+            b.TextSize = 11 b.TextColor3 = WH b.Font = Enum.Font.GothamBold b.Parent = edRow corner(b, 8)
+            if color then b.BackgroundColor3 = color else onAccent(function() b.BackgroundColor3 = ACCENT b.TextColor3 = BG end) end
+            track(b.MouseButton1Click:Connect(cb))
+        end
+        local function readDuration()
+            local d = tonumber((daysBox.Text:gsub(",", "."))) or 0
+            local h = tonumber((hoursBox.Text:gsub(",", "."))) or 0
+            if d ~= d or h ~= h or d < 0 or h < 0 or d > 3650 or h > 87600 then return nil end
+            local sec = math.floor(d * 86400 + h * 3600)
+            if sec <= 0 then return nil end
+            return sec
+        end
+        local function closeEditor() editing = nil ed.Visible = false daysBox.Text = "" hoursBox.Text = "" end
+        local function applyTime(mode)
+            if not editing then return end
+            local target = editing
+            local dur = readDuration()
+            if mode ~= "life" and not dur then toast("Informe dias e/ou horas (maior que zero).", "warn") return end
+            local ok, err = updateKeyAccount(target.kid, target.user, function(a)
+                if mode == "life" then a.exp = 0
+                elseif mode == "set" then a.exp = now() + dur
+                else
+                    if a.exp == 0 then return false, "Essa conta já é vitalícia." end
+                    a.exp = math.max(a.exp, now()) + dur
+                end
+            end)
+            if not ok then toast(err, "warn") return end
+            closeEditor()
+            render()
+            local label = mode == "life" and "vitalícia" or (mode == "set" and ("definido: " .. fmtLeft(dur)) or ("+" .. fmtLeft(dur)))
+            toast("Tempo de " .. target.user .. " " .. label)
+        end
+        edButton("Definir", nil, 1, function() applyTime("set") end)
+        edButton("Adicionar", OFF, 2, function() applyTime("add") end)
+        edButton("Vitalícia", OFF, 3, function() applyTime("life") end)
+        edButton("Cancelar", RD, 4, closeEditor)
+
+        local holder = Instance.new("Frame") holder.Size = UDim2.new(1, 0, 0, 0) holder.AutomaticSize = Enum.AutomaticSize.Y
+        holder.BackgroundTransparency = 1 holder.Parent = pgAcc
+        local hl = Instance.new("UIListLayout") hl.Padding = UDim.new(0, 7) hl.SortOrder = Enum.SortOrder.LayoutOrder hl.Parent = holder
+        noteCard(pgAcc, "Definir: o tempo passa a contar de agora. Adicionar: soma ao que falta. Excluir não libera a key de novo. Contas fixas ficam na tabela LOGIN do script.")
+
+        local function fmtDate(t)
+            local ok, ds = pcall(os.date, "%d/%m/%Y %H:%M", math.floor(t))
+            return ok and ds or tostring(t)
+        end
+        local function row(order, name, detail, state, stateColor, acc)
+            local c = card(holder, 64) c.LayoutOrder = order
+            local n1 = txt(c, name, 13, WH, Enum.Font.GothamBold) n1.Size = UDim2.new(1, -160, 0, 16) n1.Position = UDim2.new(0, 14, 0, 8)
+            n1.TextTruncate = Enum.TextTruncate.AtEnd
+            local d1 = txt(c, detail, 10, SU, Enum.Font.Gotham) d1.Size = UDim2.new(1, -160, 0, 14) d1.Position = UDim2.new(0, 14, 0, 26)
+            d1.TextTruncate = Enum.TextTruncate.AtEnd
+            local st = txt(c, state, 11, stateColor, Enum.Font.GothamBold) st.Name = "State"
+            st.Size = UDim2.new(1, -160, 0, 14) st.Position = UDim2.new(0, 14, 0, 42)
+            if not acc then return end
+            local tBtn = Instance.new("TextButton") tBtn.Size = UDim2.new(0, 64, 0, 26) tBtn.Position = UDim2.new(1, -144, 0.5, -13)
+            tBtn.BackgroundColor3 = OFF tBtn.Text = "Tempo" tBtn.TextColor3 = WH tBtn.TextSize = 11 tBtn.Font = Enum.Font.GothamBold
+            tBtn.AutoButtonColor = false tBtn.Parent = c corner(tBtn, 8)
+            hover(tBtn, OFF, PN2)
+            local dBtn = Instance.new("TextButton") dBtn.Size = UDim2.new(0, 66, 0, 26) dBtn.Position = UDim2.new(1, -76, 0.5, -13)
+            dBtn.BackgroundColor3 = OFF dBtn.Text = "Excluir" dBtn.TextColor3 = WH dBtn.TextSize = 11 dBtn.Font = Enum.Font.GothamBold
+            dBtn.AutoButtonColor = false dBtn.Parent = c corner(dBtn, 8)
+            track(tBtn.MouseButton1Click:Connect(function()
+                editing = {kid = acc.kid, user = acc.user}
+                edTitle.Text = "Editando tempo: " .. acc.user .. " (" .. state .. ")"
+                ed.Visible = true
+                daysBox:CaptureFocus()
+            end))
+            local armed = false
+            track(dBtn.MouseButton1Click:Connect(function()
+                if not armed then
+                    armed = true dBtn.Text = "Confirmar" dBtn.BackgroundColor3 = RD
+                    task.delay(3, function()
+                        if armed and dBtn.Parent then armed = false dBtn.Text = "Excluir" dBtn.BackgroundColor3 = OFF end
+                    end)
+                    return
+                end
+                armed = false
+                local ok, err = updateKeyAccount(acc.kid, acc.user, function() return "delete" end)
+                if not ok then toast(err, "warn") return end
+                if editing and editing.kid == acc.kid then closeEditor() end
+                render()
+                toast("Conta " .. acc.user .. " excluída")
+            end))
+        end
+        render = function()
+            for _, ch in ipairs(holder:GetChildren()) do
+                if not ch:IsA("UIListLayout") then ch:Destroy() end
+            end
+            local order = 0
+            for _, a in ipairs(LOGIN.accounts) do
+                order = order + 1
+                row(order, tostring(a.user), "conta fixa do script", "fixa • não expira", ACCENT)
+            end
+            local list, ignored = loadKeyAccounts()
+            table.sort(list, function(x, y) return (tonumber(x.created) or 0) > (tonumber(y.created) or 0) end)
+            local active, expired = 0, 0
+            for _, a in ipairs(list) do
+                order = order + 1
+                local state, col
+                if a.exp == 0 then state, col = "vitalícia", ACCENT active = active + 1
+                elseif now() >= a.exp then state, col = "expirada", RD expired = expired + 1
+                else state, col = "ativa • " .. fmtLeft(a.exp - now()), ACCENT active = active + 1 end
+                local created = tonumber(a.created) and ("criada " .. fmtDate(a.created)) or "criada em data desconhecida"
+                row(order, a.user, created .. "  •  key " .. a.kid, state, col, a)
+            end
+            summary.Text = string.format("%d conta(s) criada(s) com key neste dispositivo: %d ativa(s), %d expirada(s).", #list, active, expired)
+                .. (ignored > 0 and string.format(" %d registro(s) adulterado(s) ou de outro segredo ignorado(s).", ignored) or "")
+                .. (hasFS and "" or " Executor sem readfile: não dá para ler as contas.")
+            summary.TextColor3 = ignored > 0 and WARN or SU
+        end
+        track(refreshBtn.MouseButton1Click:Connect(function() render() toast("Lista de contas atualizada") end))
+        render()
     end
 
     ------------------------------------------------ Ajustes
@@ -2069,7 +2242,8 @@ showLogin = function(initialMsg, prefillUser)
 
     local status = txt(cardF, initialMsg or "", 11, SU, Enum.Font.GothamMedium, Enum.TextXAlignment.Center)
     status.Size = UDim2.new(1, -40, 0, 30) status.Position = UDim2.new(0, 20, 0, 478) status.TextWrapped = true
-    local foot = txt(cardF, "Roblox: @" .. lp.Name, 10, SU, Enum.Font.Gotham, Enum.TextXAlignment.Center)
+    local foot = txt(cardF, "Roblox: @" .. lp.Name .. "  •  segredo " .. SECRET_FP .. (HMAC_OK and "" or "  •  HMAC FALHOU"), 10,
+        HMAC_OK and SU or RD, Enum.Font.Gotham, Enum.TextXAlignment.Center)
     foot.Size = UDim2.new(1, 0, 0, 14) foot.Position = UDim2.new(0, 0, 1, -22)
 
     local quit = Instance.new("TextButton") quit.Size = UDim2.new(0, 26, 0, 26) quit.Position = UDim2.new(1, -38, 0, 12)
@@ -2162,7 +2336,7 @@ showLogin = function(initialMsg, prefillUser)
         local a, info = createAccount(newUser.Text, newPass.Text, newPass2.Text, keyBox.Text)
         if not a then
             -- erros de preenchimento não contam; key inválida ou já usada conta como tentativa
-            if info == "Key inválida." or info == "Essa key já foi usada." or info == "Formato de key inválido." then
+            if info:find("^Key inválida") or info == "Essa key já foi usada." or info == "Formato de key inválido." then
                 fail(info)
             else
                 setStatus(info, WARN) shake()
