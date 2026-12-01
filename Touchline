@@ -38,7 +38,7 @@ local LOGIN = {
 -- gerar keys válidas, então não publique o script em texto aberto.
 local KEYS = {
     enabled = true,
-    secret = "16728fc1779c9efeea7e5079d49a4ad0",
+    secret = "64d99e3a179135fd19f1db188959ca87",
 }
 
 -- reinjeção: desinjeta a instância anterior (v8 ou Goti Hub) antes de subir esta
